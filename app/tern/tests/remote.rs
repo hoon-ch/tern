@@ -238,6 +238,9 @@ const DAEMON_SOCKET: &str = "daemon.sock";
 fn scratch() -> (Scratch, PathBuf) {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let dir = tmp.path().canonicalize().expect("real path");
+	let config = dir.join("server");
+	std::fs::create_dir(&config).expect("service config directory");
+	crate::english_settings(&config);
 	(Scratch { _tmp: tmp, socket: dir.join(DAEMON_SOCKET) }, dir)
 }
 
@@ -1059,10 +1062,9 @@ fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_comp
 	authorize(&dir, &[&me]);
 	// The host's own settings have both off: the shell's environment comes
 	// from the window that starts it, whose settings have both on.
-	std::fs::create_dir_all(dir.join("server")).expect("config directory");
 	std::fs::write(
 		dir.join("server/settings.json"),
-		r#"{"command_lenses": false, "native_completion": false}"#,
+		r#"{"language": "en", "command_lenses": false, "native_completion": false}"#,
 	)
 	.expect("settings");
 	let server = serve(&dir, 0);
@@ -2189,7 +2191,9 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 		}
 	};
 
-	let mut app = Tern::new(Session::new(Settings::default(), dir.clone(), false));
+	let settings =
+		|| Settings { language: stencil_i18n::LanguagePref::parse("en"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings(), dir.clone(), false));
 	app.ui.set_viewport(390.0, 844.0, 3.0);
 	view::phone::Script::Phone(None)
 		.run(&mut app)
@@ -2490,7 +2494,7 @@ fn phone_renames_connected_and_saved_hosts_sharing_an_ip_without_reconnecting() 
 	// 4. Reload in a fresh phone window: distinct names persist for both entries
 	//    sharing 10.0.0.5.
 	drop(app);
-	let mut reloaded = Tern::new(Session::new(Settings::default(), dir, false));
+	let mut reloaded = Tern::new(Session::new(settings(), dir, false));
 	reloaded.ui.set_viewport(390.0, 844.0, 3.0);
 	view::phone::Script::Phone(None)
 		.run(&mut reloaded)

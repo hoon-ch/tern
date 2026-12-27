@@ -8588,7 +8588,9 @@ mod hibernation {
 		let _window = hello_at(&mut daemon, 1, wire::VERSION);
 		// bash takes the integration whatever the home holds; zsh only when
 		// the home has startup files to keep (a CI runner's has none).
-		let mut spawn = shell(dir.path(), &[]);
+		// `--norc` skips user rc files so background helpers cannot leave a
+		// sibling child in the shell.
+		let mut spawn = shell(dir.path(), &["--norc"]);
 		spawn.program = "/bin/bash".into();
 		daemon.request(1, Request::Spawn(spawn));
 		assert!(daemon.panes[&7].term.integrated());
@@ -8716,7 +8718,7 @@ mod hibernation {
 			let store = Store::new(Some(dir.path().join("daemon.state")));
 			let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
 			let _window = hello_at(&mut daemon, 1, wire::VERSION);
-			let mut spawn = shell(dir.path(), &[]);
+			let mut spawn = shell(dir.path(), &["--norc"]);
 			spawn.program = "/bin/bash".into();
 			daemon.request(1, Request::Spawn(spawn));
 			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
@@ -9243,7 +9245,7 @@ mod hibernation {
 			])),
 		));
 
-		let mut spawn = shell(dir.path(), &[]);
+		let mut spawn = shell(dir.path(), &["--norc"]);
 		spawn.program = "/bin/bash".into();
 		daemon.request(1, Request::Spawn(spawn));
 		let expected_original = Some(vec![

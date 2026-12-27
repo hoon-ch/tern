@@ -44,6 +44,8 @@ struct Daemon {
 	child:  Child,
 	/// Its socket.
 	socket: PathBuf,
+	/// Private settings shared by the daemon and its CLI clients.
+	dir:    tempfile::TempDir,
 }
 
 impl Drop for Daemon {
@@ -54,24 +56,20 @@ impl Drop for Daemon {
 	}
 }
 
-/// The state file of the daemon on `socket`.
-fn state_of(socket: &Path) -> PathBuf {
-	socket.with_added_extension("state")
-}
-
 /// Starts `tern daemon` on a fresh socket; blocks run `/bin/sh` as their
 /// login shell there.
 fn daemon(name: &str) -> Daemon {
-	let socket = std::env::temp_dir().join(format!("tern-cli-{name}-{}.sock", std::process::id()));
-	let _ = std::fs::remove_file(&socket);
-	let _ = std::fs::remove_file(state_of(&socket));
+	let dir = tempfile::tempdir().expect("daemon directory");
+	crate::english_settings(dir.path());
+	let socket = dir.path().join(format!("{name}.sock"));
 	let child = Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(&socket)
+		.env(tern::settings::CONFIG_DIR_ENV, dir.path())
 		.env("SHELL", "/bin/sh")
 		.spawn()
 		.expect("the daemon starts");
-	Daemon { child, socket }
+	Daemon { child, socket, dir }
 }
 
 /// Connects a window, waiting for the daemon to listen.
@@ -94,6 +92,7 @@ fn command(socket: &Path, args: &[&str]) -> Command {
 	command
 		.args(args)
 		.env("TERN_DAEMON_SOCKET", socket)
+		.env(tern::settings::CONFIG_DIR_ENV, socket.parent().expect("daemon directory"))
 		.env_remove("TERN_PANE_SOCKET")
 		.env_remove("TERN_WINDOW_SOCKET")
 		.env_remove("TERN_WINDOW_KEY");
@@ -605,7 +604,7 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 		.env("SHELL", "/bin/sh")
 		.spawn()
 		.expect("the daemon starts");
-	let mut d = Daemon { child, socket };
+	let mut d = Daemon { child, socket, dir };
 	let (window, _) = connect(&d.socket);
 	let echo = r#"while IFS= read -r line; do echo "reply: $line"; done"#;
 	let block = ok(&d.socket, &["new", "session", "work", "--", "/bin/sh", "-c", echo]);
@@ -633,7 +632,7 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	// daemon waits for the window to leave, then hands its state to that build.
 	let (window, welcome) = connect(&d.socket);
 	let layout = welcome.layout.expect("the window sees the work session");
-	let staged = dir.path().join("tern.new");
+	let staged = d.dir.path().join("tern.new");
 	std::fs::copy(checkout::tern(), &staged).expect("stages");
 	std::fs::rename(&staged, &installed).expect("installs over it");
 	let restarted = restart_leaving(&d.socket, window);
@@ -893,7 +892,6 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 fn plugin(config: &Path, args: &[&str]) -> Output {
 	let socket = config.join("no-daemon.sock");
 	command(&socket, &[&["plugin"], args].concat())
-		.env("TERN_CONFIG_DIR", config)
 		.current_dir(config)
 		.output()
 		.expect("tern plugin runs")
@@ -922,6 +920,7 @@ fn plugin_err(config: &Path, args: &[&str]) -> String {
 fn plugin_commands_install_list_link_and_remove_packages() {
 	let config = tempfile::tempdir().expect("tmp");
 	let config = std::fs::canonicalize(config.path()).expect("canonical");
+	crate::english_settings(&config);
 	let plugins = config.join("plugins");
 	let fixture = checkout::crate_dir().join("../tern-plugins/fixtures/hello");
 	let fixture = std::fs::canonicalize(fixture).expect("the fixture");
