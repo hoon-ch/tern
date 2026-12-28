@@ -60,13 +60,28 @@ impl Drop for Daemon {
 /// login shell there.
 fn daemon(name: &str) -> Daemon {
 	let dir = tempfile::tempdir().expect("daemon directory");
-	start_daemon(Command::new(checkout::tern()), dir, name)
+	start_daemon(&checkout::tern(), dir, name)
 }
 
-fn start_daemon(mut command: Command, dir: tempfile::TempDir, name: &str) -> Daemon {
+// On macOS even `--version` on a newly linked or copied executable can take
+// longer than the socket deadline. Launch each image before timing the daemon.
+#[cfg(target_os = "macos")]
+fn prepare_image(executable: &Path, dir: &Path) {
+	let output = Command::new(executable)
+		.arg("--version")
+		.env(tern::settings::CONFIG_DIR_ENV, dir)
+		.env("SHELL", "/bin/sh")
+		.output()
+		.expect("the installed image runs");
+	assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn start_daemon(executable: &Path, dir: tempfile::TempDir, name: &str) -> Daemon {
 	crate::english_settings(dir.path());
+	#[cfg(target_os = "macos")]
+	prepare_image(executable, dir.path());
 	let socket = dir.path().join(format!("{name}.sock"));
-	let child = command
+	let child = Command::new(executable)
 		.args(["daemon", "--socket"])
 		.arg(&socket)
 		.env(tern::settings::CONFIG_DIR_ENV, dir.path())
@@ -602,7 +617,7 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	let dir = tempfile::tempdir().expect("temp dir");
 	let installed = dir.path().join("tern");
 	std::fs::copy(checkout::tern(), &installed).expect("installs");
-	let mut d = start_daemon(Command::new(&installed), dir, "daemon");
+	let mut d = start_daemon(&installed, dir, "daemon");
 	let (window, _) = connect(&d.socket);
 	let echo = r#"while IFS= read -r line; do echo "reply: $line"; done"#;
 	let block = ok(&d.socket, &["new", "session", "work", "--", "/bin/sh", "-c", echo]);
@@ -633,6 +648,8 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	let staged = d.dir.path().join("tern.new");
 	std::fs::copy(checkout::tern(), &staged).expect("stages");
 	std::fs::rename(&staged, &installed).expect("installs over it");
+	#[cfg(target_os = "macos")]
+	prepare_image(&installed, d.dir.path());
 	let restarted = restart_leaving(&d.socket, window);
 	assert_eq!(restarted["relaunched"], 1, "{restarted}");
 	assert_eq!(restarted["failed"], 0, "{restarted}");
