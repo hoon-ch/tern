@@ -60,9 +60,13 @@ impl Drop for Daemon {
 /// login shell there.
 fn daemon(name: &str) -> Daemon {
 	let dir = tempfile::tempdir().expect("daemon directory");
+	start_daemon(Command::new(checkout::tern()), dir, name)
+}
+
+fn start_daemon(mut command: Command, dir: tempfile::TempDir, name: &str) -> Daemon {
 	crate::english_settings(dir.path());
 	let socket = dir.path().join(format!("{name}.sock"));
-	let child = Command::new(checkout::tern())
+	let child = command
 		.args(["daemon", "--socket"])
 		.arg(&socket)
 		.env(tern::settings::CONFIG_DIR_ENV, dir.path())
@@ -92,6 +96,7 @@ fn command(socket: &Path, args: &[&str]) -> Command {
 	command
 		.args(args)
 		.env("TERN_DAEMON_SOCKET", socket)
+		.env("SHELL", "/bin/sh")
 		.env(tern::settings::CONFIG_DIR_ENV, socket.parent().expect("daemon directory"))
 		.env_remove("TERN_PANE_SOCKET")
 		.env_remove("TERN_WINDOW_SOCKET")
@@ -597,14 +602,7 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	let dir = tempfile::tempdir().expect("temp dir");
 	let installed = dir.path().join("tern");
 	std::fs::copy(checkout::tern(), &installed).expect("installs");
-	let socket = dir.path().join("daemon.sock");
-	let child = Command::new(&installed)
-		.args(["daemon", "--socket"])
-		.arg(&socket)
-		.env("SHELL", "/bin/sh")
-		.spawn()
-		.expect("the daemon starts");
-	let mut d = Daemon { child, socket, dir };
+	let mut d = start_daemon(Command::new(&installed), dir, "daemon");
 	let (window, _) = connect(&d.socket);
 	let echo = r#"while IFS= read -r line; do echo "reply: $line"; done"#;
 	let block = ok(&d.socket, &["new", "session", "work", "--", "/bin/sh", "-c", echo]);
