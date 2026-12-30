@@ -2,6 +2,12 @@
 //! the crate and its dependencies instead of one per test file. nextest still
 //! runs each test in a process of its own.
 
+/// Tests that match translated output choose the language in their own
+/// settings. On macOS the system language is independent of `LC_ALL`.
+fn english_settings(dir: &std::path::Path) {
+	std::fs::write(dir.join("settings.json"), r#"{"language":"en"}"#).expect("English settings");
+}
+
 mod checkout;
 #[cfg(unix)]
 mod json_script;
