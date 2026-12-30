@@ -22,6 +22,11 @@ and every datagram of the server's flight after its first as long again.
 Handshake packets now leave unpaced, within the anti-amplification limit and
 the congestion window. Drop it once upstream sends its initial window unpaced.
 
+If a ClientHello spans multiple Initial packets, the server can reject its
+protocol after accepting the first packet but before validating the address.
+Queue the first transport close on the handshake path under the normal
+anti-amplification limit. Drop this once upstream sends that close itself.
+
 Reapply on a fresh copy of a newer noq-proto:
 `patch -p1 -d vendor/noq-proto < vendor/noq-proto.patch`.
 
@@ -87,3 +92,19 @@ Reapply on a fresh copy of a newer noq-proto:
                                  path.data = prev;
                                  self.set_loss_detection_timer(now, path_id);
                              }
+@@ -4433,6 +4460,15 @@
+                         &mut qlog,
+                     );
+ 
++                    // stencil patch: a split ClientHello can fail after the first Initial,
++                    // before address validation. Queue the first close under the normal
++                    // anti-amplification limit; the validated-path rule below governs repeats.
++                    if matches!(res, Err(ConnectionError::TransportError(_)))
++                        && self.is_handshaking()
++                        && self.side.is_server()
++                    {
++                        self.connection_close_pending = true;
++                    }
+                     self.qlog.emit_packet_received(qlog, now);
+                     res
+                 }

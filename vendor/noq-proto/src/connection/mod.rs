@@ -4460,6 +4460,15 @@ impl Connection {
                         &mut qlog,
                     );
 
+                    // stencil patch: a split ClientHello can fail after the first Initial,
+                    // before address validation. Queue the first close under the normal
+                    // anti-amplification limit; the validated-path rule below governs repeats.
+                    if matches!(res, Err(ConnectionError::TransportError(_)))
+                        && self.is_handshaking()
+                        && self.side.is_server()
+                    {
+                        self.connection_close_pending = true;
+                    }
                     self.qlog.emit_packet_received(qlog, now);
                     res
                 }
