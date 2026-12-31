@@ -99,6 +99,9 @@ struct Wire {
 	latency: Mutex<[Duration; 2]>,
 	/// How many datagrams were dropped toward the target, and back.
 	dropped: [AtomicU64; 2],
+	/// A test can stop the outbound line after its first flight.
+	#[cfg(all(test, unix, feature = "server"))]
+	pause:   std::sync::OnceLock<(u32, flume::Receiver<()>)>,
 }
 
 /// A UDP forwarder on loopback in front of a target.
@@ -136,6 +139,19 @@ impl Shim {
 	/// The address to dial in place of the target.
 	pub const fn addr(&self) -> SocketAddr {
 		self.addr
+	}
+
+	/// Before dialing, limit the first flight to `count` datagrams toward
+	/// the target. Replies still flow. Drop the sender to resume forwarding.
+	#[cfg(all(test, unix, feature = "server"))]
+	pub(crate) fn pause_after(&self, count: u32) -> flume::Sender<()> {
+		let (resume, wait) = flume::bounded(0);
+		self
+			.wire
+			.pause
+			.set((count, wait))
+			.expect("one pause per shim");
+		resume
 	}
 
 	/// Does `fault` to every datagram from now on.
@@ -319,6 +335,12 @@ async fn forward(front: Arc<UdpSocket>, target: SocketAddr, wire: Arc<Wire>) {
 					},
 				};
 				line.take(&upstream, target, &buf[..len], &wire, TOWARD).await;
+				#[cfg(all(test, unix, feature = "server"))]
+				if let Some((count, wait)) = wire.pause.get()
+					&& line.seen == *count
+				{
+					let _ = wait.recv_async().await;
+				}
 			},
 			() = sleep_until(next.unwrap_or_else(Instant::now)), if next.is_some() => {
 				line.send_due().await;
