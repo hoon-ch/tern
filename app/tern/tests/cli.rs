@@ -64,7 +64,7 @@ fn daemon(name: &str) -> Daemon {
 }
 
 // On macOS even `--version` on a newly linked or copied executable can take
-// longer than the socket deadline. Launch each image before timing the daemon.
+// longer than the socket deadline. Launch it before timing daemon startup.
 #[cfg(target_os = "macos")]
 fn prepare_image(executable: &Path, dir: &Path) {
 	let output = Command::new(executable)
@@ -110,9 +110,8 @@ fn command(socket: &Path, args: &[&str]) -> Command {
 	let mut command = Command::new(checkout::tern());
 	command
 		.args(args)
-		.env("TERN_DAEMON_SOCKET", socket)
-		.env("SHELL", "/bin/sh")
 		.env(tern::settings::CONFIG_DIR_ENV, socket.parent().expect("daemon directory"))
+		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
 		.env_remove("TERN_WINDOW_SOCKET")
 		.env_remove("TERN_WINDOW_KEY");
@@ -618,6 +617,7 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	let installed = dir.path().join("tern");
 	std::fs::copy(checkout::tern(), &installed).expect("installs");
 	let mut d = start_daemon(&installed, dir, "daemon");
+	let dir = &d.dir;
 	let (window, _) = connect(&d.socket);
 	let echo = r#"while IFS= read -r line; do echo "reply: $line"; done"#;
 	let block = ok(&d.socket, &["new", "session", "work", "--", "/bin/sh", "-c", echo]);
@@ -645,11 +645,9 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	// daemon waits for the window to leave, then hands its state to that build.
 	let (window, welcome) = connect(&d.socket);
 	let layout = welcome.layout.expect("the window sees the work session");
-	let staged = d.dir.path().join("tern.new");
+	let staged = dir.path().join("tern.new");
 	std::fs::copy(checkout::tern(), &staged).expect("stages");
 	std::fs::rename(&staged, &installed).expect("installs over it");
-	#[cfg(target_os = "macos")]
-	prepare_image(&installed, d.dir.path());
 	let restarted = restart_leaving(&d.socket, window);
 	assert_eq!(restarted["relaunched"], 1, "{restarted}");
 	assert_eq!(restarted["failed"], 0, "{restarted}");
